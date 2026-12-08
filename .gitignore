@@ -1,0 +1,13 @@
+# IAR 编译产物。Debug_m7_0 一个目录就有 1 GB（.pbi/.pbw/.o），
+# 每次编译都会重写，不进版本库。
+project/iar/Debug*/
+project/iar/Release*/
+
+# 工程配置目录下按配置名生成的输出（.hex/.out/.sim），同样每次编译重写
+project/iar/project_config/Debug*/
+project/iar/project_config/Release*/
+
+# Windows 垃圾
+Thumbs.db
+Desktop.ini
+~$*
