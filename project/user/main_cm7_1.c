@@ -32,37 +32,62 @@
 * 日期              作者                备注
 * 2024-1-4       pudding            first version
 ********************************************************************************************************************/
-
 #include "zf_common_headfile.h"
 // 打开新的工程或者工程移动了位置务必执行以下操作
 // 第一步 关闭上面所有打开的文件
 // 第二步 project->clean  等待下方进度条走完
 
-// 本例程是开源库空工程 可用作移植或者测试各类内外设
-// 本例程是开源库空工程 可用作移植或者测试各类内外设
-// 本例程是开源库空工程 可用作移植或者测试各类内外设
+#include "DISPLAY/shared_frame.h"
+#include "DISPLAY/display.h"
+#include "DISPLAY/vision_stream.h"
 
 // **************************** 代码区域 ****************************
 
 int main(void)
 {
-    clock_init(SYSTEM_CLOCK_250M); 	// 时钟配置及系统初始化<务必保留>
-    debug_info_init();                  // 调试串口信息初始化
-     
-    // 此处编写用户代码 例如外设初始化代码等
+    clock_init(SYSTEM_CLOCK_250M);     // 时钟配置及系统初始化<务必保留>
+    debug_info_init();                 // 调试串口信息初始化
 
+    display_init();                    // IPS200 归这个核管，CM7_0 那边已经不再碰屏幕
+    vision_stream_init();              // 只建 CRC 表和打开 DWT 计数器，不碰 WiFi
 
-    
+    static DisplayFrame frame;
 
-    // 此处编写用户代码 例如外设初始化代码等
+    bool linked = false;               // 图传有没有连上电脑
+    uint32_t retry_tick = DWT->CYCCNT;
+
     while(true)
     {
-        // 此处编写需要循环执行的代码
-        
+        // 显示永远跑，WiFi 连不上也不能把屏幕拖黑
+        if(display_fetch(&frame))
+        {
+            display_render(&frame);
+            if(linked && !vision_stream_send(&frame))
+            {
+                // 短传会让这条 TCP 流的字节流错位，只能重连
+                vision_stream_disconnect();
+                linked = false;
+            }
+        }
+        else
+        {
+            system_delay_us(200);
+        }
 
-      
-      
-        // 此处编写需要循环执行的代码
+        if(linked)
+        {
+            vision_stream_poll();
+            if(vision_stream_link_dead())
+            {
+                vision_stream_disconnect();
+                linked = false;
+            }
+        }
+        else if(DWT->CYCCNT - retry_tick >= SystemCoreClock)
+        {
+            retry_tick = DWT->CYCCNT;
+            linked = vision_stream_connect();
+        }
     }
 }
 

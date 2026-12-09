@@ -5,13 +5,13 @@
 
 #include <stdbool.h>
 
-/* 调试菜单三个页面的具体内容。entered 表示这一页刚被切进来，需要整页重画；
- * 之后每一圈都会被调用，所以静态文字只在 entered 时画一次。
- *
- * 按键由 menu.c 统一读掉再传进来：没人读的锁存会留到翻页后误触发。 */
-void debug_page_vision(bool entered, bool key3);
-void debug_page_motor_pid(bool entered);
-void debug_page_servo(bool entered, bool key3, bool key3_repeat,
-                      bool key4, bool key4_repeat);
+/* 舵机校准页的按键逻辑。绘制已经搬去 CM7_1 的 display.c，
+ * CM7_0 这边只负责加减角度、夹限位、下发舵机。 */
+void servo_calib_update(bool key3, bool key3_repeat, bool key4, bool key4_repeat);
+
+float servo_calib_get_angle(void);
+
+/* 离开第 3 页时调用，下一次进来重新接手当前舵机角度 */
+void servo_calib_release(void);
 
 #endif

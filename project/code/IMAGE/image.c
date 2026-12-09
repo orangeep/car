@@ -4,39 +4,6 @@
 #include <math.h>
 #include <string.h>
 
-#define IPS200_TYPE_SELECT    (IPS200_TYPE_SPI)
-/* 双视图用竖屏 240x320：上灰度图、下鸟瞰图 */
-#define IPS200_DISPLAY_DIR    (IPS200_PORTAIT_180)//翻转180°
-/* 每处理这么多帧才刷一次屏，整帧刷屏约十几毫秒，逐帧刷会拖慢主循环 */
-#define IMAGE_SHOW_DIV        (5)
-/* 0 显示灰度图，非 0 按该阈值显示二值图 */
-#define IMAGE_SHOW_THRESHOLD  (0)
-/* 叠加层开关：灰度图叠加、鸟瞰画布、原始爬线点、平滑重采样线 */
-#define IMAGE_SHOW_OVERLAY    (1)
-#define IMAGE_SHOW_BIRD       (1)
-#define IMAGE_SHOW_RAW        (1)
-#define IMAGE_SHOW_FILT       (1)
-
-/* 灰度图在屏幕上的左上角，188 宽居中于 240 */
-#define IMAGE_ORIGIN_X        (26)
-#define IMAGE_ORIGIN_Y        (0)
-/* 文字区三行，紧贴灰度图下方 */
-#define IMAGE_TEXT_X          (0)
-#define IMAGE_TEXT_Y          (124)
-
-/* 鸟瞰画布：屏幕下方 240x148，每像素 IMAGE_BIRD_SCALE 厘米，车固定在底部中央。
- * 1.0 时画布横向覆盖 +-120cm、纵向覆盖车前 143cm，放不下更远的赛道。
- * 画布顶在 172 是给上面三行文字让位。 */
-#define IMAGE_BIRD_X          (0)
-#define IMAGE_BIRD_Y          (172)
-#define IMAGE_BIRD_W          (240)
-#define IMAGE_BIRD_H          (148)
-#define IMAGE_BIRD_SCALE      (1.0f)
-#define IMAGE_BIRD_CAR_X      (120)
-#define IMAGE_BIRD_CAR_Y      (315)
-/* 鸟瞰参考网格间距，厘米 */
-#define IMAGE_BIRD_GRID_CM    (50.0f)
-
 uint8_t gray_image[IMAGE_H][IMAGE_W] = {{0}};
 
 int crop = 0;
@@ -106,26 +73,10 @@ enum
 
 static volatile uint8_t frame_ready = 0;
 static uint32_t process_us = 0;
-static uint32_t show_us = 0;
 static bool gray_visible = true;
 static uint32_t fps = 0;
 static uint32_t frame_count = 0;
 static uint32_t fps_start_cycle = 0;
-
-#if IMAGE_SHOW_BIRD
-static float prev_left[IMG_PTS][2];
-static float prev_right[IMG_PTS][2];
-static float prev_mid[IMG_PTS][2];
-static int prev_left_num = 0;
-static int prev_right_num = 0;
-static int prev_mid_num = 0;
-static float prev_car_x = 0.0f;
-static float prev_car_y = 0.0f;
-static bool prev_valid = false;
-static uint16_t prev_aim_sx = 0;
-static uint16_t prev_aim_sy = 0;
-static bool prev_aim_valid = false;
-#endif
 
 static int min_int(int a, int b)
 {
@@ -812,148 +763,6 @@ static void update_fps(void)
     }
 }
 
-#if IMAGE_SHOW_BIRD
-/* 鸟瞰坐标 -> 屏幕坐标，车固定在画布底部中央，前方朝上 */
-static bool bird_to_screen(float bird_x, float bird_y, float origin_x, float origin_y,
-                           uint16_t *sx, uint16_t *sy)
-{
-    const float x = (float)IMAGE_BIRD_CAR_X + (bird_x - origin_x) / IMAGE_BIRD_SCALE;
-    const float y = (float)IMAGE_BIRD_CAR_Y - (origin_y - bird_y) / IMAGE_BIRD_SCALE;
-
-    if (x < (float)IMAGE_BIRD_X || x >= (float)(IMAGE_BIRD_X + IMAGE_BIRD_W) ||
-        y < (float)IMAGE_BIRD_Y || y >= (float)(IMAGE_BIRD_Y + IMAGE_BIRD_H))
-    {
-        return false;
-    }
-    *sx = (uint16_t)x;
-    *sy = (uint16_t)y;
-    return true;
-}
-
-static void draw_bird_line(float pts[][2], int num, float origin_x, float origin_y,
-                           uint16_t color)
-{
-    bool linked = false;
-    uint16_t last_x = 0;
-    uint16_t last_y = 0;
-
-    for (int i = 0; i < num; ++i)
-    {
-        uint16_t sx;
-        uint16_t sy;
-        if (!bird_to_screen(pts[i][0], pts[i][1], origin_x, origin_y, &sx, &sy))
-        {
-            linked = false;
-            continue;
-        }
-        if (linked)
-        {
-            ips200_draw_line(last_x, last_y, sx, sy, color);
-        }
-        else
-        {
-            ips200_draw_point(sx, sy, color);
-        }
-        last_x = sx;
-        last_y = sy;
-        linked = true;
-    }
-}
-
-/* 参考网格与车位置标记，位置固定，擦除后要重画 */
-static void draw_bird_static(void)
-{
-    const int step = (int)(IMAGE_BIRD_GRID_CM / IMAGE_BIRD_SCALE + 0.5f);
-
-    for (int y = IMAGE_BIRD_CAR_Y - step; y >= IMAGE_BIRD_Y; y -= step)
-    {
-        ips200_draw_line(IMAGE_BIRD_X, (uint16_t)y,
-                         IMAGE_BIRD_X + IMAGE_BIRD_W - 1, (uint16_t)y, RGB565_GRAY);
-    }
-    ips200_draw_line(IMAGE_BIRD_CAR_X, IMAGE_BIRD_Y,
-                     IMAGE_BIRD_CAR_X, IMAGE_BIRD_Y + IMAGE_BIRD_H - 1, RGB565_GRAY);
-
-    for (int dy = 0; dy < 3; ++dy)
-    {
-        ips200_draw_line(IMAGE_BIRD_CAR_X - 3, (uint16_t)(IMAGE_BIRD_CAR_Y + dy),
-                         IMAGE_BIRD_CAR_X + 3, (uint16_t)(IMAGE_BIRD_CAR_Y + dy), RGB565_YELLOW);
-    }
-}
-
-/* 预瞄点：5x5 方块 */
-static void draw_aim_block(uint16_t sx, uint16_t sy, uint16_t color)
-{
-    for (int dy = -2; dy <= 2; ++dy)
-    {
-        const int y = (int)sy + dy;
-        if (y < IMAGE_BIRD_Y || y >= IMAGE_BIRD_Y + IMAGE_BIRD_H)
-        {
-            continue;
-        }
-        for (int dx = -2; dx <= 2; ++dx)
-        {
-            const int x = (int)sx + dx;
-            if (x < IMAGE_BIRD_X || x >= IMAGE_BIRD_X + IMAGE_BIRD_W)
-            {
-                continue;
-            }
-            ips200_draw_point((uint16_t)x, (uint16_t)y, color);
-        }
-    }
-}
-
-static void draw_bird_view(void)
-{
-    float view_car_x = 0.0f;
-    float view_car_y = 0.0f;
-    const int mid_show = mid_num < IMG_PTS ? mid_num : IMG_PTS;
-
-    if (prev_valid)
-    {
-        draw_bird_line(prev_left, prev_left_num, prev_car_x, prev_car_y, RGB565_BLACK);
-        draw_bird_line(prev_right, prev_right_num, prev_car_x, prev_car_y, RGB565_BLACK);
-        draw_bird_line(prev_mid, prev_mid_num, prev_car_x, prev_car_y, RGB565_BLACK);
-    }
-    if (prev_aim_valid)
-    {
-        draw_aim_block(prev_aim_sx, prev_aim_sy, RGB565_BLACK);
-    }
-    draw_bird_static();
-
-    if (!projection_ready ||
-        !image_to_bird(IMAGE_W / 2.0f, (float)image_get_effective_bottom_row(),
-                       &view_car_x, &view_car_y))
-    {
-        prev_valid = false;
-        prev_aim_valid = false;
-        ips200_show_string(IMAGE_BIRD_X + 4, IMAGE_BIRD_Y + 4, "PROJ FAIL");
-        return;
-    }
-
-    draw_bird_line(left_filt, left_filt_num, view_car_x, view_car_y, RGB565_MAGENTA);
-    draw_bird_line(right_filt, right_filt_num, view_car_x, view_car_y, RGB565_GREEN);
-    draw_bird_line(mid, mid_show, view_car_x, view_car_y, RGB565_WHITE);
-
-    prev_aim_valid = false;
-    if (aim_ok && bird_to_screen(aim_x, aim_y, view_car_x, view_car_y,
-                                 &prev_aim_sx, &prev_aim_sy))
-    {
-        draw_aim_block(prev_aim_sx, prev_aim_sy, RGB565_RED);
-        prev_aim_valid = true;
-    }
-
-    memcpy(prev_left, left_filt, (size_t)left_filt_num * sizeof(prev_left[0]));
-    memcpy(prev_right, right_filt, (size_t)right_filt_num * sizeof(prev_right[0]));
-    memcpy(prev_mid, mid, (size_t)mid_show * sizeof(prev_mid[0]));
-    prev_left_num = left_filt_num;
-    prev_right_num = right_filt_num;
-    prev_mid_num = mid_show;
-    prev_car_x = view_car_x;
-    prev_car_y = view_car_y;
-    prev_valid = true;
-}
-#endif
-
 void image_clock_init(void)
 {
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
@@ -967,25 +776,11 @@ void image_init(void)
     image_clock_init();
     image_projection_init();
 
-    ips200_set_dir(IPS200_DISPLAY_DIR);    /* 必须先于 init，MADCTL 在 init 内按当前方向写入 */
-    ips200_init(IPS200_TYPE_SELECT);
-    ips200_set_font(IPS200_8X16_FONT);
-    ips200_set_color(RGB565_WHITE, RGB565_BLACK);
-    ips200_clear();
-
-    ips200_show_string(0, 0, "mt9v03x init.");
+    /* 屏幕归 CM7_1 管，这里没法再显示初始化进度，只保留重试 */
     while (mt9v03x_init())
     {
-        ips200_show_string(0, 16, "mt9v03x reinit.");
         system_delay_ms(500);
     }
-    ips200_show_string(0, 16, "init success.");
-    system_delay_ms(200);
-    ips200_clear();
-
-#if IMAGE_SHOW_BIRD
-    draw_bird_static();
-#endif
 
     fps_start_cycle = DWT->CYCCNT;
 }
@@ -1020,84 +815,6 @@ bool image_process(void)
     return true;
 }
 
-#if IMAGE_SHOW_OVERLAY
-static void draw_image_point(int x, int y, uint16_t color)
-{
-    ips200_draw_point((uint16_t)(IMAGE_ORIGIN_X + max_int(0, min_int(x, IMAGE_W - 1))),
-                      (uint16_t)(IMAGE_ORIGIN_Y + max_int(0, min_int(y, IMAGE_H - 1))), color);
-}
-
-static void draw_seed(int x, int y, uint16_t color)
-{
-    for (int dy = -1; dy <= 1; ++dy)
-    {
-        for (int dx = -1; dx <= 1; ++dx)
-        {
-            draw_image_point(x + dx, y + dy, color);
-        }
-    }
-}
-
-static void draw_filt(float pts[][2], int num, uint16_t color)
-{
-    for (int i = 0; i < num; ++i)
-    {
-        float raw_x;
-        float raw_y;
-        if (image_to_raw(pts[i][0], pts[i][1], &raw_x, &raw_y) &&
-            raw_x >= 0.0f && raw_x < (float)IMAGE_W && raw_y >= 0.0f && raw_y < (float)IMAGE_H)
-        {
-            draw_image_point((int)raw_x, (int)raw_y, color);
-        }
-    }
-}
-
-static void draw_overlay(void)
-{
-    const int scan_row = image_get_scan_start_y();
-
-    if (scan_row >= 0)
-    {
-        ips200_draw_line(IMAGE_ORIGIN_X, (uint16_t)(IMAGE_ORIGIN_Y + scan_row),
-                         IMAGE_ORIGIN_X + 9, (uint16_t)(IMAGE_ORIGIN_Y + scan_row), RGB565_CYAN);
-        ips200_draw_line(IMAGE_ORIGIN_X + IMAGE_W - 10, (uint16_t)(IMAGE_ORIGIN_Y + scan_row),
-                         IMAGE_ORIGIN_X + IMAGE_W - 1, (uint16_t)(IMAGE_ORIGIN_Y + scan_row), RGB565_CYAN);
-    }
-
-    if (white_x >= 0 && white_y >= 0 && scan_row >= white_y)
-    {
-        ips200_draw_line((uint16_t)(IMAGE_ORIGIN_X + white_x), (uint16_t)(IMAGE_ORIGIN_Y + white_y),
-                         (uint16_t)(IMAGE_ORIGIN_X + white_x), (uint16_t)(IMAGE_ORIGIN_Y + scan_row),
-                         RGB565_BROWN);
-    }
-
-#if IMAGE_SHOW_RAW
-    for (int i = 0; i < left_num; ++i)
-    {
-        draw_image_point(left_line[i][0], left_line[i][1], RGB565_RED);
-    }
-    for (int i = 0; i < right_num; ++i)
-    {
-        draw_image_point(right_line[i][0], right_line[i][1], RGB565_BLUE);
-    }
-#endif
-
-#if IMAGE_SHOW_FILT
-    draw_filt(left_filt, left_filt_num, RGB565_MAGENTA);
-    draw_filt(right_filt, right_filt_num, RGB565_GREEN);
-#endif
-
-    if (left_start_found)
-    {
-        draw_seed(left_start_x, left_start_y, RGB565_YELLOW);
-    }
-    if (right_start_found)
-    {
-        draw_seed(right_start_x, right_start_y, RGB565_YELLOW);
-    }
-}
-#endif
-
 void image_set_gray_visible(bool visible)
 {
     gray_visible = visible;
@@ -1108,61 +825,28 @@ bool image_gray_visible(void)
     return gray_visible;
 }
 
-void image_show(void)
-{
-    static uint32_t show_count = 0;
-    static bool gray_was_visible = true;
-
-    if (show_count++ % IMAGE_SHOW_DIV != 0)
-    {
-        return;
-    }
-
-    const uint32_t start = DWT->CYCCNT;
-    if (gray_visible)
-    {
-        ips200_show_gray_image(IMAGE_ORIGIN_X, IMAGE_ORIGIN_Y, gray_image[0],
-                               IMAGE_W, IMAGE_H, IMAGE_W, IMAGE_H, IMAGE_SHOW_THRESHOLD);
-#if IMAGE_SHOW_OVERLAY
-        draw_overlay();
-#endif
-    }
-    else if (gray_was_visible)
-    {
-        /* 刚从显示切到隐藏，把屏幕上残留的灰度图清掉，文字区下面会重画 */
-        ips200_clear();
-    }
-    gray_was_visible = gray_visible;
-#if IMAGE_SHOW_BIRD
-    draw_bird_view();
-#endif
-    show_us = cycles_to_us(DWT->CYCCNT - start);
-
-    ips200_set_color(RGB565_WHITE, RGB565_BLACK);
-    ips200_show_string(IMAGE_TEXT_X, IMAGE_TEXT_Y, "fps:");
-    ips200_show_uint(IMAGE_TEXT_X + 32, IMAGE_TEXT_Y, fps, 4);
-    ips200_show_string(IMAGE_TEXT_X + 72, IMAGE_TEXT_Y, "L:");
-    ips200_show_uint(IMAGE_TEXT_X + 88, IMAGE_TEXT_Y, (uint32_t)left_num, 3);
-    ips200_show_string(IMAGE_TEXT_X + 120, IMAGE_TEXT_Y, "R:");
-    ips200_show_uint(IMAGE_TEXT_X + 136, IMAGE_TEXT_Y, (uint32_t)right_num, 3);
-    ips200_show_string(IMAGE_TEXT_X + 168, IMAGE_TEXT_Y, "lost:");
-    ips200_show_uint(IMAGE_TEXT_X + 208, IMAGE_TEXT_Y, image_line_lost() ? 1 : 0, 1);
-
-    ips200_show_string(IMAGE_TEXT_X, IMAGE_TEXT_Y + 16, "p us:");
-    ips200_show_uint(IMAGE_TEXT_X + 40, IMAGE_TEXT_Y + 16, process_us, 6);
-}
-
 uint32_t image_get_process_us(void)
 {
     return process_us;
 }
 
-uint32_t image_get_show_us(void)
-{
-    return show_us;
-}
-
 uint32_t image_get_fps(void)
 {
     return fps;
+}
+
+void image_get_bird_mat(float out[3][3])
+{
+    for (int row = 0; row < 3; ++row)
+    {
+        for (int col = 0; col < 3; ++col)
+        {
+            out[row][col] = bird_mat[row][col];
+        }
+    }
+}
+
+bool image_projection_ready(void)
+{
+    return projection_ready;
 }

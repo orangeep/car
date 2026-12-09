@@ -81,7 +81,7 @@ int main(void)
             angle_update();                               // 预瞄点换算成目标舵机角度
         }
 
-        menu_update();                                    // 调试菜单，视觉页里会调 image_show
+        menu_update();                                    // 调试菜单，末尾把显示快照发布给 CM7_1
         control_update();                                 // 每一圈都要调，标定台靠它收串口命令
         // 此处编写需要循环执行的代码
     }

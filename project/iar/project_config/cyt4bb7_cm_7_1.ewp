@@ -1116,6 +1116,27 @@
     <group>
         <name>code</name>
         <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\vision_stream.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\vision_stream.h</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\vision_stream_config.h</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\shared_frame.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\shared_frame.h</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\display.c</name>
+        </file>
+        <file>
+            <name>$PROJ_DIR$\..\..\code\DISPLAY\display.h</name>
+        </file>
+        <file>
             <name>$PROJ_DIR$\..\..\code\本文件夹作用.txt</name>
         </file>
     </group>

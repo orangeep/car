@@ -11,3 +11,12 @@ project/iar/project_config/Release*/
 Thumbs.db
 Desktop.ini
 ~$*
+
+# IAR 本机设置（.dnx / .ewp.reggroups），按机器和会话生成
+project/iar/project_config/settings/
+
+# 改动前的手工备份
+project/iar/project_config/*.ewp.bak-before-*
+
+# Python 缓存（DISPLAY 目录下跑 server.py 会生成）
+__pycache__/
